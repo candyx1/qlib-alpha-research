@@ -1,79 +1,80 @@
 # Qlib Alpha Research Pipeline
 
-一个面向 A 股日频数据的端到端量化研究框架，覆盖数据对齐、特征工程、Alpha 因子挖掘、GRU/Fusion GRU 预测、组合构建、交易成本回测和策略诊断。
+An end-to-end quantitative research framework for daily-frequency Chinese equity data. The project covers time-aware data alignment, feature engineering, Alpha factor mining, GRU and Fusion GRU prediction, portfolio construction, transaction-cost backtesting, and strategy diagnostics.
 
-> 免责声明：仓库中的指标均为特定历史区间、股票池和成本假设下的回测结果，不构成投资建议，也不代表未来或实盘收益。
+> **Disclaimer:** All reported metrics are historical backtest results under specific date ranges, stock universes, benchmarks, and transaction-cost assumptions. They are not investment advice and do not represent future or live-trading performance.
 
 ## Research Questions
 
-本项目围绕三个问题展开：
+The project investigates three main questions:
 
-1. 日频量价、基本面、资金流与挖掘因子能否形成稳定的横截面排序信号？
-2. 预测分数经过不同组合构建方式后，收益、回撤、换手和交易成本如何变化？
-3. 中性化、行业暴露、风险约束和低换手是否一定能改善组合？
+1. Can daily price-volume, fundamental, money-flow, and mined factors provide stable cross-sectional ranking signals?
+2. How do return, drawdown, turnover, and transaction cost change under different portfolio construction methods?
+3. Do neutralization, sector constraints, risk control, and lower turnover always improve net performance?
 
-项目并不只保留最优策略，而是通过消融实验分析 Alpha 在什么条件下被保留或被约束抹去。
+The project retains negative and ablation results instead of reporting only the best-performing configuration.
 
 ## Pipeline
 
 ```text
 Raw daily data
   -> as-of alignment and universe filtering
-  -> feature engineering / factor mining
+  -> feature engineering and factor mining
   -> time-ordered train / validation / test split
   -> GRU / Fusion GRU / baseline models
-  -> cross-sectional scores
-  -> TopK / score weighted / CVaR-WCVaR portfolio
+  -> cross-sectional prediction scores
+  -> TopK / score-weighted / CVaR-WCVaR portfolios
   -> transaction-cost backtest
   -> attribution and diagnostic reports
 ```
 
 ## Main Components
 
-### 1. Data and leakage control
+### 1. Data Processing and Leakage Control
 
-- 按交易日期进行时间顺序切分，不随机打乱训练、验证和测试区间。
-- 监督标签默认为下一交易日 close-to-close return。
-- 使用 as-of guard 检查特征时间戳，降低未来信息泄漏风险。
-- 支持 ST、北交所等股票过滤及动态股票池构造。
+- Uses time-ordered training, validation, and test periods instead of random splitting.
+- Uses next-trading-day close-to-close return as the default supervised label.
+- Includes as-of checks for feature timestamps to reduce future-information leakage.
+- Supports dynamic stock-universe construction and optional exclusion of ST and Beijing Stock Exchange securities.
 
-### 2. Feature engineering
+### 2. Feature Engineering
 
-- 收益、均线、波动率、成交量变化、RSI、MACD 等技术指标。
-- 估值、规模、换手与资金流特征。
-- 横截面标准化与时间窗口序列构造。
-- 可选新闻 Alpha 与诊断模块。
+- Returns, moving-average ratios, volatility, volume changes, RSI, and MACD.
+- Valuation, market-capitalization, turnover, and money-flow features.
+- Rolling-window sequence construction.
+- Cross-sectional normalization.
+- Optional news Alpha and diagnostic modules.
 
-### 3. Factor mining
+### 3. Factor Mining
 
-`src/factor_mining/` 包含：
+`src/factor_mining/` includes:
 
-- AutoAlpha/遗传算法风格表达式搜索；
-- 因子算子与公式 tokenizer；
-- Rank IC、ICIR、coverage、相关性去冗余；
-- SFT / preference dataset 构造；
-- Hugging Face / LoRA 公式生成实验；
-- 成熟因子库与多来源因子融合。
+- AutoAlpha-inspired and genetic-programming-style expression search;
+- factor operators and a formula tokenizer;
+- Rank IC, ICIR, coverage, and correlation-based redundancy filtering;
+- SFT and preference-dataset construction;
+- Hugging Face and LoRA-based formula generation experiments;
+- mature factor libraries and multi-source factor blending.
 
-### 4. Prediction models
+### 4. Prediction Models
 
-- MLP / LSTM / GRU baseline；
-- Fusion GRU；
-- Ridge 或轻量因子组合模型；
-- Qlib workflow adapter。
+- MLP, LSTM, and GRU baselines;
+- Fusion GRU models;
+- Ridge and lightweight factor-combination models;
+- Qlib workflow adapters.
 
-### 5. Portfolio construction
+### 5. Portfolio Construction
 
-- **TopK Dropout**：选取高分股票并控制每日替换数量。
-- **Score Weighted**：按照预测分数分配权重。
-- **CVaR/WCVaR**：综合历史尾部风险、换手和集中度。
-- **Full Portfolio**：支持单股上限、行业暴露、中性化和风险目标。
+- **TopK Dropout:** selects high-score stocks while limiting daily replacements.
+- **Score Weighted:** assigns weights according to model scores.
+- **CVaR/WCVaR:** incorporates historical tail risk, turnover, and concentration.
+- **Full Portfolio:** supports single-stock limits, sector exposure, neutralization, and configurable risk objectives.
 
-组合目标可以概括为：
+The general portfolio objective is:
 
 ```text
 maximize:
-  weighted alpha score
+    weighted Alpha score
   - tail-risk penalty
   - turnover penalty
   - concentration penalty
@@ -86,31 +87,39 @@ maximize:
 ├── config.yaml
 ├── requirements.txt
 ├── src/
-│   ├── dataset.py / features.py / train.py
+│   ├── dataset.py
+│   ├── features.py
+│   ├── train.py
 │   ├── factor_mining/
 │   ├── models/
 │   ├── qlib_adapter/
 │   ├── qlib_models/
 │   └── rl/
-├── experiments/            # reproducible experiment scripts
-└── scripts/                # plotting and report helpers
+├── experiments/
+└── scripts/
 ```
 
 The following are intentionally excluded:
 
 ```text
-data/ data_new/ outputs/ mlruns/ qlib_data/
-model checkpoints, predictions, news corpora,
-broker/mock-trading sessions and cookie files
+raw market data
+news corpora
+model checkpoints
+prediction files
+backtest artifacts
+MLflow records
+Qlib binary databases
+broker or mock-trading credentials
 ```
 
 ## Environment
 
-Recommended:
+Recommended environment:
 
 - Python 3.10 or 3.11
-- Linux / WSL
-- CUDA GPU for deep models; CPU is sufficient for small baselines
+- Linux or WSL
+- CUDA GPU for deep models
+- CPU for small baselines and lightweight backtests
 
 ```bash
 python -m venv .venv
@@ -120,28 +129,28 @@ pip install -r requirements.txt
 
 ## Data Layout
 
-The raw dataset is not redistributed. Prepare legally obtained data locally:
+The original dataset is not redistributed. Prepare legally obtained data locally:
 
 ```text
 data/
-├── daily/       # OHLCV and amount
-├── metric/      # valuation/fundamental fields
-├── moneyflow/   # optional money-flow fields
-├── news/        # optional news text
-└── basic.csv    # stock metadata
+├── daily/
+├── metric/
+├── moneyflow/
+├── news/
+└── basic.csv
 ```
 
-Expected key columns include:
+Expected core columns include:
 
 ```text
 trade_date, ts_code, open, high, low, close, vol, amount
 ```
 
-Optional columns are configured in `config.yaml`.
+Optional feature columns are configured in `config.yaml`.
 
 ## Quick Start
 
-Set the source root:
+Set the project root on `PYTHONPATH`:
 
 ```bash
 export PYTHONPATH=.
@@ -171,61 +180,62 @@ Export data to Qlib and run a workflow:
 bash experiments/run_qlib.sh
 ```
 
-`run_qlib.sh` expects either an installed Qlib command-line environment or a local Qlib checkout. Adjust the dump command to your Qlib installation.
+`run_qlib.sh` expects either an installed Qlib command-line environment or a local Qlib checkout. Adjust the binary-dump command for your installation.
 
 ## Experiment Scripts
 
-The `experiments/` directory includes reproducible entry points for:
+The `experiments/` directory contains entry points for:
 
 - GRU and mined-factor fusion;
 - TopK dropout sweeps;
 - strategy comparison;
 - core ablation;
-- mature-factor framework;
-- model-generated factor experiments;
-- SFT/DPO factor formula experiments;
+- mature-factor frameworks;
+- model-generated factors;
+- SFT and DPO formula-generation experiments;
 - news Alpha;
-- prediction ensemble and daily update.
+- prediction ensembles;
+- daily model updates.
 
-Some scripts were originally written for a remote research environment. Review paths and resource parameters before running.
+Some scripts were originally written for a remote research environment. Review data paths, model paths, and compute settings before use.
 
 ## Historical Results
 
-Under the original experiment configuration:
+Under the original experimental configuration:
 
-| Model / strategy | With-cost annualized excess return | Information ratio | Max drawdown |
+| Model / Strategy | With-cost Annualized Excess Return | Information Ratio | Maximum Drawdown |
 |---|---:|---:|---:|
 | GRU baseline | 51.25% | 2.86 | -14.41% |
 | Fusion GRU + TopK Dropout | 62.00% | 2.94 | -12.39% |
 | Score Weighted | 61.71% | 2.66 | -16.77% |
 | CVaR/WCVaR prototype | 55.27% | 2.49 | -21.02% |
 
-The important experimental observations were:
+Important observations:
 
-- score weighting improved pre-cost return but suffered from high turnover;
-- overly strong neutralization suppressed useful Alpha exposure;
-- simply reducing turnover did not guarantee better net performance;
-- transaction cost must be treated as part of the strategy rather than a final cosmetic adjustment.
+- Score weighting improved pre-cost return but suffered from high turnover.
+- Excessively strong neutralization removed useful Alpha exposure.
+- Lower turnover did not automatically produce better net performance.
+- Transaction cost must be treated as part of strategy design rather than as a final reporting adjustment.
 
-These numbers should only be compared after fixing the dataset, date range, universe, benchmark and cost model.
+These values are comparable only when the dataset, date range, stock universe, benchmark, and cost model are fixed.
 
 ## Reproducibility Checklist
 
-- [ ] Fix train/validation/test dates.
+- [ ] Fix the training, validation, and test dates.
 - [ ] Record the exact stock universe.
-- [ ] Record the Qlib and PyTorch versions.
-- [ ] Save the full configuration with every run.
+- [ ] Record Qlib, PyTorch, and dependency versions.
+- [ ] Save the complete configuration for every run.
 - [ ] Report both pre-cost and post-cost results.
-- [ ] Audit feature timestamps and label horizon.
+- [ ] Audit feature timestamps and label horizons.
 - [ ] Repeat stochastic experiments with multiple seeds.
 
 ## Known Limitations
 
 - Public sample data is not included.
-- The current repository does not provide a full CI test suite.
-- Some advanced experiment scripts require significant compute.
-- News and generated-factor modules depend on external datasets/models.
-- Historical backtest results may be sensitive to market regime and data quality.
+- The repository does not yet provide a complete CI test suite.
+- Advanced experiments can require significant compute.
+- News and generated-factor modules depend on external datasets or models.
+- Historical results may be sensitive to market regime, survivorship rules, and data quality.
 
 ## License
 

@@ -1,0 +1,34 @@
+# Core data stack
+pandas>=2.0
+numpy>=1.24
+pyarrow>=14.0
+pyyaml>=6.0
+tqdm>=4.66
+joblib>=1.3
+scipy>=1.10
+scikit-learn>=1.3
+
+# Deep learning
+torch>=2.0
+
+# Qlib workflow and experiment tracking
+pyqlib>=0.9.0
+mlflow>=2.0
+
+# Plotting and diagnostics
+matplotlib>=3.7
+
+# Report / PDF utilities
+pypdf>=4.0
+
+# HuggingFace formula generator: SFT / DPO / LoRA / QLoRA
+transformers>=4.42
+accelerate>=0.30
+peft>=0.11
+sentencepiece>=0.2
+bitsandbytes>=0.43; platform_system != "Windows"
+
+# THS mock-trading helpers and optional market-data tools
+requests>=2.31
+efinance>=0.5
+pyecharts>=2.0

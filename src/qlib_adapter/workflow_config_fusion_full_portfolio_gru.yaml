@@ -1,0 +1,136 @@
+sys:
+    rel_path:
+        - ../..
+qlib_init:
+    provider_uri: qlib_data/aifinal_cn
+    region: cn
+market: &market a_stock
+benchmark: &benchmark SH000300
+fusion_feature_cols: &fusion_feature_cols
+    ["RESI5", "WVMA5", "RSQR5", "KLEN", "RSQR10", "CORR5", "CORD5", "CORR10",
+     "ROC60", "RESI10", "VSTD5", "RSQR60", "CORR60", "WVMA60", "STD5",
+     "RSQR20", "CORD60", "CORD10", "CORR20", "KLOW",
+     "turnover_rate", "volume_ratio", "pe_ttm", "pb", "ps_ttm", "total_mv", "circ_mv", "net_mf_amount"]
+data_handler_config: &data_handler_config
+    start_time: 2019-01-01
+    end_time: 2026-05-22
+    fit_start_time: 2019-01-01
+    fit_end_time: 2023-12-31
+    instruments: *market
+    infer_processors:
+        - class: FilterCol
+          kwargs:
+              fields_group: feature
+              col_list: *fusion_feature_cols
+        - class: RobustZScoreNorm
+          kwargs:
+              fields_group: feature
+              clip_outlier: true
+        - class: Fillna
+          kwargs:
+              fields_group: feature
+    learn_processors:
+        - class: DropnaLabel
+        - class: CSRankNorm
+          kwargs:
+              fields_group: label
+    label: ["Ref($close, -2) / Ref($close, -1) - 1"]
+
+port_analysis_config: &port_analysis_config
+    strategy:
+        class: FullPortfolioStrategy
+        module_path: src.qlib_models.strategy
+        kwargs:
+            signal: <PRED>
+            risk_degree: 0.95
+            min_risk_degree: 0.80
+            max_risk_degree: 0.98
+            candidate_pool: 60
+            target_positions: 40
+            min_positions: 20
+            max_positions: 60
+            min_weight: 0.005
+            max_weight: 0.05
+            max_daily_turnover: 0.40
+            hold_keep_rank: 120
+            rebalance_threshold: 0.005
+            risk_window: 40
+            prefilter_pool: 300
+            min_price: 2.0
+            min_liquidity_quantile: 0.20
+            min_history_coverage: 0.80
+            score_clip: 3.0
+            rank_weight: 0.50
+            neutralize_exposures: none
+            risk_objective: wcvar
+            variance_aversion: 0.0
+            cvar_aversion: 0.0
+            wcvar_aversion: 0.0
+            wcvar_epsilon: 0.05
+            cvar_alpha: 0.95
+            turnover_penalty: 0.0
+            concentration_penalty: 0.0
+            exposure_penalty: 0.0
+            covariance_shrinkage: 0.35
+            optimizer_steps: 50
+            step_size: 0.08
+            only_tradable: true
+    backtest:
+        start_time: 2025-01-01
+        end_time: 2026-05-21
+        account: 1000000
+        benchmark: *benchmark
+        exchange_kwargs:
+            limit_threshold: 0.095
+            deal_price: close
+            open_cost: 0.0003
+            close_cost: 0.0013
+            min_cost: 5
+task:
+    model:
+        class: MultiSourceFusionModel
+        module_path: src.qlib_models.fusion_model
+        kwargs:
+            seq_feature_dim: 20
+            static_feature_dim: 8
+            seq_encoder: gru
+            hidden_size: 96
+            num_layers: 2
+            dropout: 0.1
+            n_epochs: 20
+            lr: 0.001
+            early_stop: 5
+            batch_size: 8192
+            metric: loss
+            loss: mse
+            n_jobs: 8
+            GPU: 0
+            eval_train: false
+    dataset:
+        class: TSDatasetH
+        module_path: qlib.data.dataset
+        kwargs:
+            handler:
+                class: MultiSourceAlpha158Handler
+                module_path: src.qlib_models.fusion_handler
+                kwargs: *data_handler_config
+            segments:
+                train: [2019-01-01, 2023-12-31]
+                valid: [2024-01-01, 2024-12-31]
+                test: [2025-01-01, 2026-05-22]
+            step_len: 20
+    record:
+        - class: SignalRecord
+          module_path: qlib.workflow.record_temp
+          kwargs:
+            model: <MODEL>
+            dataset: <DATASET>
+        - class: SigAnaRecord
+          module_path: qlib.workflow.record_temp
+          kwargs:
+            ana_long_short: False
+            ann_scaler: 252
+        - class: PortAnaRecord
+          module_path: qlib.workflow.record_temp
+          kwargs:
+            config: *port_analysis_config

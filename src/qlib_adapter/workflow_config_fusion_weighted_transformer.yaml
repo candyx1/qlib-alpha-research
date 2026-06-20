@@ -1,0 +1,25 @@
+sys:
+    rel_path:
+        - ../..
+BASE_CONFIG_PATH: workflow_config_fusion_weighted_gru.yaml
+task:
+    model:
+        class: MultiSourceFusionModel
+        module_path: src.qlib_models.fusion_model
+        kwargs:
+            seq_feature_dim: 20
+            static_feature_dim: 8
+            seq_encoder: transformer
+            hidden_size: 96
+            num_layers: 2
+            nhead: 4
+            dropout: 0.1
+            n_epochs: 20
+            lr: 0.001
+            early_stop: 5
+            batch_size: 8192
+            metric: loss
+            loss: mse
+            n_jobs: 8
+            GPU: 0
+            eval_train: false

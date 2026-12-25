@@ -1,243 +1,106 @@
-# Qlib Alpha Research Pipeline
+# Qlib Alpha Research
 
-An end-to-end quantitative research framework for daily-frequency Chinese equity data. The project covers time-aware data alignment, feature engineering, Alpha factor mining, GRU and Fusion GRU prediction, portfolio construction, transaction-cost backtesting, and strategy diagnostics.
+**Qlib Alpha Research ranks Chinese A-shares from daily market data and tests how portfolio decisions affect returns after trading costs.** It uses a language model to propose factors, a multi-source GRU in PyTorch to rank stocks, and Qlib to simulate trades.
 
-> **Disclaimer:** All reported metrics are historical backtest results under specific date ranges, stock universes, benchmarks, and transaction-cost assumptions. They are not investment advice and do not represent future or live-trading performance.
+A stock can slip from 20th to 21st in a model’s ranking by a fraction of a point. Is that enough reason to sell it? Using the same Fusion GRU predictions, a limit on daily replacements brought average turnover down from **108.67% to 29.74%** and raised the information ratio from **2.66 to 2.94**.
 
-## Research Questions
+[Core implementation](src/qlib_models/) · [Results](#results) · [Quick start](#quick-start) · [Compare portfolios](#compare-portfolios)
 
-The project investigates three main questions:
+## One forecast, two portfolios
 
-1. Can daily price-volume, fundamental, money-flow, and mined factors provide stable cross-sectional ranking signals?
-2. How do return, drawdown, turnover, and transaction cost change under different portfolio construction methods?
-3. Do neutralization, sector constraints, risk control, and lower turnover always improve net performance?
+Imagine a portfolio of 20 stocks. Six new names enter the top 20 overnight. The model gives both strategies the same scores, but each translates those scores into a different set of trades.
 
-The project retains negative and ablation results instead of reporting only the best-performing configuration.
+| Strategy | How it uses the scores | What happens today |
+| --- | --- | --- |
+| Score weighting | Recompute target weights for the highest-scoring stocks, subject to position limits. | All six newcomers can enter, and existing positions can change size. |
+| TopK Dropout | Rank the candidates and replace up to three holdings per day. | At least 17 current holdings stay in the portfolio. |
 
-## Pipeline
+The difference matters when rankings change again the next day. A stock that briefly leaves the top 20 can return before the portfolio ever needs to sell it. Saving one set of predictions makes it possible to measure the cost of those round trips without retraining the model.
 
-```text
-Raw daily data
-  -> as-of alignment and universe filtering
-  -> feature engineering and factor mining
-  -> time-ordered train / validation / test split
-  -> GRU / Fusion GRU / baseline models
-  -> cross-sectional prediction scores
-  -> TopK / score-weighted / CVaR-WCVaR portfolios
-  -> transaction-cost backtest
-  -> attribution and diagnostic reports
-```
+## How the research pipeline works
 
-## Main Components
+1. **Align the data.** Join prices, volume, valuation, and money flow by stock and trading date. The Fusion GRU workflow trains on **2019–2023**, validates on **2024**, and starts its out-of-sample backtest in **January 2025**.
+2. **Generate and screen factors.** A formula such as `rank((vol div mean(vol, 20)))` ranks stocks by volume relative to their own 20-day average. The pipeline parses each candidate, checks how often the data is available, and measures how well the factor ranks subsequent returns on the validation set. A correlation filter removes redundant signals.
+3. **Combine two views of each stock.** A GRU reads 20 days of 20 selected Alpha158 features. A second network encodes eight current measures of valuation, size, turnover, and money flow. The [mined-factor workflow](src/qlib_adapter/generate_mined_fusion_workflow.py) adds selected formulas to this second branch. A learned gate blends the two representations into a single score per stock.
+4. **Replay the rankings.** Qlib saves daily scores in `pred.pkl`. Each strategy trades from the prior session’s scores, applies transaction costs, and records positions, turnover, and performance against the CSI 300.
 
-### 1. Data Processing and Leakage Control
+## Results
 
-- Uses time-ordered training, validation, and test periods instead of random splitting.
-- Uses next-trading-day close-to-close return as the default supervised label.
-- Includes as-of checks for feature timestamps to reduce future-information leakage.
-- Supports dynamic stock-universe construction and optional exclusion of ST and Beijing Stock Exchange securities.
+The out-of-sample backtest ran from **January 2025 through May 2026**. The [Fusion GRU configuration](src/qlib_adapter/workflow_config_fusion_gru.yaml) uses a CNY 1 million account, closing prices, and trading costs of 0.03% on purchases and 0.13% on sales, with a CNY 5 minimum per order.
 
-### 2. Feature Engineering
+| Fusion GRU portfolio | Average daily turnover | Annualized excess return after costs | Information ratio | Max drawdown |
+| --- | ---: | ---: | ---: | ---: |
+| Score weighting | 108.67% | 61.71% | 2.66 | −16.77% |
+| **TopK Dropout** | **29.74%** | **62.00%** | **2.94** | **−12.39%** |
 
-- Returns, moving-average ratios, volatility, volume changes, RSI, and MACD.
-- Valuation, market-capitalization, turnover, and money-flow features.
-- Rolling-window sequence construction.
-- Cross-sectional normalization.
-- Optional news Alpha and diagnostic modules.
+### What changed with the same predictions?
 
-### 3. Factor Mining
+- **Less trading.** Limiting replacements cut average daily turnover by **72.6%** relative to score weighting.
+- **More consistent excess returns.** The two strategies finished within **0.29 percentage points** of each other in annualized excess return after costs. TopK Dropout earned a higher information ratio and reduced the depth of the maximum drawdown by **4.38 percentage points**.
 
-`src/factor_mining/` includes:
+The broader backtest also included a standalone GRU baseline and a portfolio optimizer that penalizes large losses in adverse scenarios.
 
-- AutoAlpha-inspired and genetic-programming-style expression search;
-- factor operators and a formula tokenizer;
-- Rank IC, ICIR, coverage, and correlation-based redundancy filtering;
-- SFT and preference-dataset construction;
-- Hugging Face and LoRA-based formula generation experiments;
-- mature factor libraries and multi-source factor blending.
+| Additional experiment | Annualized excess return after costs | Information ratio | Max drawdown |
+| --- | ---: | ---: | ---: |
+| GRU baseline | 51.25% | 2.86 | −14.41% |
+| CVaR / WCVaR portfolio | 55.27% | 2.49 | −21.02% |
 
-### 4. Prediction Models
+## Quick start
 
-- MLP, LSTM, and GRU baselines;
-- Fusion GRU models;
-- Ridge and lightweight factor-combination models;
-- Qlib workflow adapters.
-
-### 5. Portfolio Construction
-
-- **TopK Dropout:** selects high-score stocks while limiting daily replacements.
-- **Score Weighted:** assigns weights according to model scores.
-- **CVaR/WCVaR:** incorporates historical tail risk, turnover, and concentration.
-- **Full Portfolio:** supports single-stock limits, sector exposure, neutralization, and configurable risk objectives.
-
-The general portfolio objective is:
-
-```text
-maximize:
-    weighted Alpha score
-  - tail-risk penalty
-  - turnover penalty
-  - concentration penalty
-```
-
-## Repository Layout
-
-```text
-.
-├── config.yaml
-├── requirements.txt
-├── src/
-│   ├── dataset.py
-│   ├── features.py
-│   ├── train.py
-│   ├── factor_mining/
-│   ├── models/
-│   ├── qlib_adapter/
-│   ├── qlib_models/
-│   └── rl/
-├── experiments/
-└── scripts/
-```
-
-The following are intentionally excluded:
-
-```text
-raw market data
-news corpora
-model checkpoints
-prediction files
-backtest artifacts
-MLflow records
-Qlib binary databases
-broker or mock-trading credentials
-```
-
-## Environment
-
-Recommended environment:
-
-- Python 3.10 or 3.11
-- Linux or WSL
-- CUDA GPU for deep models
-- CPU for small baselines and lightweight backtests
+From the repository root, use Python 3.11 to check the training and evaluation dates. This step runs on CPU with the included workflow file and requires no market data.
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
+python -m pip install pandas pyyaml
+python -m src.qlib_adapter.asof_guard \
+  --workflow-path src/qlib_adapter/workflow_config_fusion_gru.yaml \
+  --train-end 2023-12-31 --valid-end 2024-12-31 --test-start 2025-01-01
 ```
 
-## Data Layout
-
-The original dataset is not redistributed. Prepare legally obtained data locally:
-
-```text
-data/
-├── daily/
-├── metric/
-├── moneyflow/
-├── news/
-└── basic.csv
-```
-
-Expected core columns include:
-
-```text
-trade_date, ts_code, open, high, low, close, vol, amount
-```
-
-Optional feature columns are configured in `config.yaml`.
-
-## Quick Start
-
-Set the project root on `PYTHONPATH`:
+To train Fusion GRU, install the project dependencies and use a Qlib data directory at `qlib_data/aifinal_cn` with the `a_stock` universe and `SH000300` benchmark.
 
 ```bash
-export PYTHONPATH=.
+python -m pip install -r requirements.txt "pyqlib==0.9.7" "pandas<3" "numpy<2"
+export PYTHONPATH="$PWD"
+export MLFLOW_ALLOW_FILE_STORE=true
+qrun src/qlib_adapter/workflow_config_fusion_gru.yaml
 ```
 
-Train a local baseline:
+<details>
+<summary>Start from daily CSV files</summary>
+
+Place the stock list in `data/basic.csv`. Use matching `YYYYMMDD.csv` files under `data/daily/`, `data/metric/`, and `data/moneyflow/`. The [data loader](src/data_panel.py) joins them on `ts_code` and `trade_date`. Daily bars use `open`, `high`, `low`, `close`, `vol`, `amount`, and `vwap`. Supply the CSI 300 history in `data/market/000300.SH.csv`.
+
+With Qlib’s `scripts/dump_bin.py` available at `qlib/scripts/dump_bin.py`, the following command exports the data, builds the stock universe, and runs the Fusion GRU workflow.
 
 ```bash
-python -m src.train --config config.yaml
+WORKFLOW=src/qlib_adapter/workflow_config_fusion_gru.yaml bash experiments/run_qlib.sh
 ```
 
-Generate predictions:
+</details>
+
+## Compare portfolios
+
+Set `PRED` to the `pred.pkl` artifact from the Fusion GRU run. Both backtests read that same file. The final command writes a CSV and a Markdown report to `outputs/compare/_compare/`.
 
 ```bash
-python -m src.predict --config config.yaml
+PRED=/path/to/artifacts/pred.pkl
+for strategy in score_weighted topk_dropout; do
+  python -m src.qlib_adapter.backtest_from_pred \
+    --pred "$PRED" --strategy "$strategy" --topk 20 --n-drop 3 \
+    --output-dir "outputs/compare/$strategy"
+done
+python -m src.qlib_adapter.compare_strategy_results \
+  --root outputs/compare --strategies score_weighted topk_dropout
 ```
 
-Run the local backtest:
+## Core modules
 
-```bash
-python -m src.backtest --config config.yaml
-```
+| Module | Role |
+| --- | --- |
+| [Data preparation](src/data_panel.py) and [date checks](src/qlib_adapter/asof_guard.py) | Align daily observations and check fitting, factor selection, and backtest windows |
+| [Formula generation](src/factor_mining/sample_hf_formula_generator.py) and [screening](src/factor_mining/postprocess_genetic.py) | Generate candidate expressions and select complementary signals |
+| [Feature handler](src/qlib_models/fusion_handler.py) and [Fusion GRU](src/qlib_models/fusion_model.py) | Build model inputs and learn cross-sectional return rankings |
+| [Portfolio strategies](src/qlib_models/strategy.py) and [backtests](src/qlib_adapter/backtest_from_pred.py) | Turn saved scores into trades and measure performance after costs |
+| [Attribution](src/qlib_adapter/attribution_diagnostics.py) and [trade plans](src/qlib_adapter/export_trade_plan.py) | Inspect holdings and sector exposures, then export orders for paper trading |
 
-Export data to Qlib and run a workflow:
-
-```bash
-bash experiments/run_qlib.sh
-```
-
-`run_qlib.sh` expects either an installed Qlib command-line environment or a local Qlib checkout. Adjust the binary-dump command for your installation.
-
-## Experiment Scripts
-
-The `experiments/` directory contains entry points for:
-
-- GRU and mined-factor fusion;
-- TopK dropout sweeps;
-- strategy comparison;
-- core ablation;
-- mature-factor frameworks;
-- model-generated factors;
-- SFT and DPO formula-generation experiments;
-- news Alpha;
-- prediction ensembles;
-- daily model updates.
-
-Some scripts were originally written for a remote research environment. Review data paths, model paths, and compute settings before use.
-
-## Historical Results
-
-Under the original experimental configuration:
-
-| Model / Strategy | With-cost Annualized Excess Return | Information Ratio | Maximum Drawdown |
-|---|---:|---:|---:|
-| GRU baseline | 51.25% | 2.86 | -14.41% |
-| Fusion GRU + TopK Dropout | 62.00% | 2.94 | -12.39% |
-| Score Weighted | 61.71% | 2.66 | -16.77% |
-| CVaR/WCVaR prototype | 55.27% | 2.49 | -21.02% |
-
-Important observations:
-
-- Score weighting improved pre-cost return but suffered from high turnover.
-- Excessively strong neutralization removed useful Alpha exposure.
-- Lower turnover did not automatically produce better net performance.
-- Transaction cost must be treated as part of strategy design rather than as a final reporting adjustment.
-
-These values are comparable only when the dataset, date range, stock universe, benchmark, and cost model are fixed.
-
-## Reproducibility Checklist
-
-- [ ] Fix the training, validation, and test dates.
-- [ ] Record the exact stock universe.
-- [ ] Record Qlib, PyTorch, and dependency versions.
-- [ ] Save the complete configuration for every run.
-- [ ] Report both pre-cost and post-cost results.
-- [ ] Audit feature timestamps and label horizons.
-- [ ] Repeat stochastic experiments with multiple seeds.
-
-## Known Limitations
-
-- Public sample data is not included.
-- The repository does not yet provide a complete CI test suite.
-- Advanced experiments can require significant compute.
-- News and generated-factor modules depend on external datasets or models.
-- Historical results may be sensitive to market regime, survivorship rules, and data quality.
-
-## License
-
-Code in this cleaned repository is released under the MIT License. Third-party libraries and datasets remain subject to their own licenses.
-
+Released under the [MIT License](LICENSE).
